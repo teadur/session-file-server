@@ -3,7 +3,6 @@
 
 import logging
 
-
 # This sucks: current versions of Session are entirely inflexible as to the data received: they
 # *must* get back an integer value for the id, and shove the integer into a double which means we
 # can only (perfectly) represent integers from [0, 2^53].
@@ -55,6 +54,23 @@ FILE_BASE_PATH = 'files'
 # active on one of them.
 DISABLE_CLEANUP = False
 
+
+# Advanced-subscription upload gating (see fileserver/advanced.py and
+# advanced-subscription.md).  Disabled by default: uploads are open like
+# upstream until an operator configures an issuer.  Downloads are always
+# free so recipients without a subscription can fetch attachments.
+ADVANCED_SUBSCRIPTION_ENABLED = False
+ADVANCED_SUBSCRIPTION_AUDIENCE = 'advanced-files-1'
+ADVANCED_SUBSCRIPTION_SCOPE = 'files:advanced-upload'
+ADVANCED_SUBSCRIPTION_ISSUER_ED_PK = ''
+
+# Optional advanced-tier limits, applied to entitled uploads when gating is
+# enabled.  None means "use the normal MAX_FILE_SIZE / FILE_EXPIRY /
+# MAX_FILE_TTL values above".  Note onion-request transport still limits
+# practical attachment sizes regardless of MAX_FILE_SIZE.
+ADVANCED_MAX_FILE_SIZE = None
+ADVANCED_FILE_EXPIRY = None
+ADVANCED_MAX_FILE_TTL = None
 
 # The default log level
 log_level = logging.INFO

@@ -20,3 +20,13 @@ pgsql_connect_opts = {
 #import logging
 #log_level = logging.INFO
 
+
+# Advanced-subscription upload gating (see advanced-subscription.md).
+# Disabled by default; downloads remain free when enabled.
+#ADVANCED_SUBSCRIPTION_ENABLED = True
+#ADVANCED_SUBSCRIPTION_AUDIENCE = 'advanced-files-1'
+#ADVANCED_SUBSCRIPTION_SCOPE = 'files:advanced-upload'
+#ADVANCED_SUBSCRIPTION_ISSUER_ED_PK = ''
+#ADVANCED_MAX_FILE_SIZE = None
+#ADVANCED_FILE_EXPIRY = None
+#ADVANCED_MAX_FILE_TTL = None

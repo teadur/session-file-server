@@ -1,4 +1,4 @@
-from . import config
+from . import advanced, config
 from .web import app
 from . import db, http, utils, files
 
@@ -182,25 +182,80 @@ def choose_pool() -> tuple[int, str]:
     return active_pools[last_pool_index]
 
 
+def require_advanced_entitlement():
+    """Require a valid advanced-subscription entitlement, if enabled.
+
+    Returns an error response to return to the client, or None if the
+    request may proceed (gating disabled, or token valid).
+    """
+    if not advanced.advanced_enabled():
+        return None
+    try:
+        advanced.verify_request_entitlement(request.headers.get('X-Advanced-Entitlement'))
+    except advanced.EntitlementError as e:
+        return json_resp(
+            {
+                "status_code": http.FORBIDDEN,
+                "error": e.reason,
+                "message": "This advanced file server requires an active subscription to upload",
+            },
+            http.FORBIDDEN,
+        )
+    return None
+
+
+def upload_limits():
+    """(max_size, default_ttl, max_ttl) for the current request tier."""
+    if advanced.advanced_enabled():
+        return (
+            config.ADVANCED_MAX_FILE_SIZE or config.MAX_FILE_SIZE,
+            config.ADVANCED_FILE_EXPIRY or config.FILE_EXPIRY,
+            (
+                config.ADVANCED_MAX_FILE_TTL
+                if config.ADVANCED_MAX_FILE_TTL is not None
+                else config.MAX_FILE_TTL
+            ),
+        )
+    return (config.MAX_FILE_SIZE, config.FILE_EXPIRY, config.MAX_FILE_TTL)
+
+
+@app.get("/capabilities")
+def get_capabilities():
+    caps = []
+    res = {"capabilities": caps}
+    if advanced.advanced_enabled():
+        caps.append("entitlement-v1")
+        max_size, _ttl, max_ttl = upload_limits()
+        res["advanced"] = {
+            "audience": config.ADVANCED_SUBSCRIPTION_AUDIENCE,
+            "required_scope": config.ADVANCED_SUBSCRIPTION_SCOPE,
+            "max_file_size": max_size,
+            "max_ttl": max_ttl,
+            "downloads_free": True,
+        }
+    return json_resp(res)
+
+
 @app.post("/file")
 def submit_file(*, body=None, deprecated=False):
+    if (err := require_advanced_entitlement()) is not None:
+        return err
+
     if body is None:
         body = request.data
 
-    if not 0 < len(body) <= config.MAX_FILE_SIZE:
-        app.logger.warning(
-            "Rejecting upload of size {} ∉ (0, {}]".format(len(body), config.MAX_FILE_SIZE)
-        )
+    max_size, ttl, max_ttl = upload_limits()
+    if not 0 < len(body) <= max_size:
+        app.logger.warning("Rejecting upload of size {} ∉ (0, {}]".format(len(body), max_size))
         return error_resp(http.PAYLOAD_TOO_LARGE)
 
-    ttl = config.FILE_EXPIRY
-    requested_ttl = request.headers.get('X-FS-TTL') if config.MAX_FILE_TTL is not None else None
+    requested_ttl = request.headers.get('X-FS-TTL') if max_ttl is not None else None
     if requested_ttl is not None:
         try:
             requested_ttl = int(requested_ttl)
         except ValueError:
             return error_resp(http.BAD_REQUEST)
-        if requested_ttl < 0 or requested_ttl > config.MAX_FILE_TTL:
+        if requested_ttl < 0 or requested_ttl > max_ttl:
             return error_resp(http.BAD_REQUEST)
         ttl = f"{requested_ttl} seconds"
 
@@ -391,14 +446,18 @@ def extend_file_expiry(id):
     This endpoint will only extend but not reduce a file expiry (so that someone cannot prematurely
     expire someone else's file once they know the id).
     """
-    ttl = config.FILE_EXPIRY
-    requested_ttl = request.headers.get('X-FS-TTL') if config.MAX_FILE_TTL is not None else None
+    # Extending retention is part of the paid tier; downloading is free.
+    if (err := require_advanced_entitlement()) is not None:
+        return err
+
+    _max_size, ttl, max_ttl = upload_limits()
+    requested_ttl = request.headers.get('X-FS-TTL') if max_ttl is not None else None
     if requested_ttl is not None:
         try:
             requested_ttl = int(requested_ttl)
         except ValueError:
             return error_resp(http.BAD_REQUEST)
-        if requested_ttl < 0 or requested_ttl > config.MAX_FILE_TTL:
+        if requested_ttl < 0 or requested_ttl > max_ttl:
             return error_resp(http.BAD_REQUEST)
         ttl = f"{requested_ttl} seconds"
 
@@ -574,11 +633,9 @@ def get_token_info():
         days = 7
 
     with db.psql.cursor() as cur:
-        cur.execute(
-            """
+        cur.execute("""
             SELECT maximum_supply, sent_per_node, staking_reward_pool FROM session_token_stats
-            """
-        )
+            """)
         stats = cur.fetchone()
         if stats is None:
             app.logger.warning("No token stats available!")
